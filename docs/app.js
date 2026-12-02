@@ -1,7 +1,5 @@
 "use strict";
 
-const REPO = "deeadly137/wallpapers";
-
 const state = { view: "grid", sort: "alpha", category: null, tag: null, query: "" };
 let DATA = [];
 let FILTERED = [];
@@ -11,10 +9,19 @@ const $ = (id) => document.getElementById(id);
 const fmtBytes = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
 function encodePath(p) {
   if (p.startsWith("http://") || p.startsWith("https://")) {
+    // A URL's pathname is already percent-encoded, so decode each segment
+    // before encoding it again. Encoding the raw pathname would turn a space
+    // into %2520 and break every file whose name contains one.
     const url = new URL(p);
     url.pathname = url.pathname
       .split("/")
-      .map((part) => encodeURIComponent(part))
+      .map((part) => {
+        try {
+          return encodeURIComponent(decodeURIComponent(part));
+        } catch {
+          return encodeURIComponent(part);
+        }
+      })
       .join("/");
     return url.toString();
   }
@@ -140,7 +147,6 @@ function renderSidebar() {
 }
 
 function apply() {
-  exitUpload();
   const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   FILTERED = DATA.filter((img) => {
     if (state.category) {
@@ -292,7 +298,6 @@ function shuffle(array) {
 }
 
 function randomWallpaper() {
-  exitUpload();
   const pool = FILTERED.length ? FILTERED : DATA;
   if (!pool.length) return;
 
@@ -313,19 +318,6 @@ function randomWallpaper() {
   if (!img) return;
   current = FILTERED.indexOf(img);
   showLightbox(img);
-}
-
-function route() {
-  const upload = location.hash === "#upload";
-  $("gallery").hidden = upload;
-  $("upload").hidden = !upload;
-  closeSidebar();
-}
-
-function exitUpload() {
-  if (location.hash === "#upload")
-    history.replaceState(null, "", location.pathname + location.search);
-  route();
 }
 
 function closeSidebar() {
@@ -422,7 +414,6 @@ function bind() {
   });
 
   const setView = (view) => {
-    exitUpload();
     state.view = view;
     saveState();
     $("grid-btn").classList.toggle("active", view === "grid");
@@ -472,166 +463,6 @@ function bind() {
       $("search").focus();
     }
   });
-
-  window.addEventListener("hashchange", route);
-  initUpload();
-}
-
-let uploadFile = null;
-let uploadColor = "#33314b";
-let uploadSuggestion = "Desktop/Dark";
-let uploadName = "";
-
-const ATTACH_LIMIT = 10 * 1024 * 1024;
-
-function leafCategories() {
-  const paths = new Set(DATA.map(catPath));
-  return [...paths].filter((p) => ![...paths].some((other) => other.startsWith(p + "/"))).sort();
-}
-
-function colorCategory(r, g, b) {
-  const max = Math.max(r, g, b) / 255;
-  const min = Math.min(r, g, b) / 255;
-  const sat = max === 0 ? 0 : (max - min) / max;
-  const light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 2.55;
-  let hue = 0;
-  if (max !== min) {
-    const d = max - min;
-    const rr = (max - r / 255) / d, gr = (max - g / 255) / d, br = (max - b / 255) / d;
-    if (r / 255 === max) hue = br - gr;
-    else if (g / 255 === max) hue = 2 + rr - br;
-    else hue = 4 + gr - rr;
-    hue = (hue * 60 + 360) % 360;
-  }
-  if (sat < 0.14) return light < 30 ? "Desktop/Dark" : "Desktop/Gray-White";
-  if (hue < 18 || hue >= 345) return "Desktop/Red-Orange";
-  if (hue < 50) return light < 50 ? "Desktop/Brown" : "Desktop/Red-Orange";
-  if (hue < 165) return "Desktop/Green";
-  if (hue < 265) return "Desktop/Blue";
-  if (hue < 300) return "Desktop/Purple";
-  return "Desktop/Pink";
-}
-
-function kebabCase(name) {
-  return name.toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "wallpaper";
-}
-
-function initUpload() {
-  const dz = $("dropzone");
-  const input = $("file-input");
-  dz.addEventListener("click", () => input.click());
-  dz.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    dz.classList.add("drag");
-  });
-  dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
-  dz.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dz.classList.remove("drag");
-    if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
-  });
-  input.addEventListener("change", () => {
-    if (input.files[0]) handleFile(input.files[0]);
-  });
-  $("copy-issue-btn").addEventListener("click", copyIssue);
-  $("open-issue-btn").addEventListener("click", openIssue);
-}
-
-function handleFile(file) {
-  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) return;
-  uploadFile = file;
-  const isVideo = file.type.startsWith("video/");
-  const url = URL.createObjectURL(file);
-  const preview = isVideo ? $("preview-video") : $("preview-img");
-  $("preview-img").hidden = isVideo;
-  $("preview-video").hidden = !isVideo;
-  const measure = () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    canvas.getContext("2d").drawImage(preview, 0, 0, 1, 1);
-    const [r, g, b] = canvas.getContext("2d").getImageData(0, 0, 1, 1).data;
-    uploadColor = "#" + [r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("");
-
-    const w = isVideo ? preview.videoWidth : preview.naturalWidth;
-    const h = isVideo ? preview.videoHeight : preview.naturalHeight;
-    $("preview-res").textContent = `${w}×${h}`;
-    $("preview-size").textContent = fmtBytes(file.size);
-    $("preview-swatch").style.background = uploadColor;
-    $("preview-hex").textContent = uploadColor;
-
-    const ext = (file.name.match(/\.[a-z0-9]+$/i) || [""])[0].toLowerCase();
-    uploadName = kebabCase(file.name) + (ext || (isVideo ? ".mp4" : ".jpg"));
-    $("suggested-name").textContent = uploadName;
-
-    const portrait = h > w;
-    uploadSuggestion = portrait ? "Mobile" : isVideo ? "Animated" : colorCategory(r, g, b);
-    if (!leafCategories().includes(uploadSuggestion))
-      uploadSuggestion = portrait ? "Mobile" : "Desktop/Dark";
-
-    const select = $("category-select");
-    select.innerHTML = "";
-    for (const cat of leafCategories()) {
-      const option = document.createElement("option");
-      option.value = cat;
-      option.textContent = cat.replace(/\//g, " / ");
-      if (cat === uploadSuggestion) option.selected = true;
-      select.appendChild(option);
-    }
-    select.onchange = () => (uploadSuggestion = select.value);
-
-    $("upload-preview").hidden = false;
-
-    $("oversize").hidden = file.size <= ATTACH_LIMIT;
-  };
-  if (isVideo) {
-    preview.muted = true;
-    preview.onloadeddata = measure;
-  } else {
-    preview.onload = measure;
-  }
-  preview.src = url;
-}
-
-function issueText() {
-  const oversized = uploadFile && uploadFile.size > ATTACH_LIMIT;
-  const lines = [
-    "**wallpaper upload**",
-    "",
-    `- **suggested file name:** \`${uploadName}\` (from \`${uploadFile ? uploadFile.name : ""}\`)`,
-    `- **category:** ${uploadSuggestion}`,
-    `- **resolution:** ${$("preview-res").textContent}`,
-    `- **file size:** ${$("preview-size").textContent}`,
-    `- **average color:** ${uploadColor}`,
-  ];
-  if (uploadFile && uploadFile.type.startsWith("video/"))
-    lines.push("- **animated:** yes (video wallpaper, mp4/webm)");
-  lines.push("");
-  if (oversized)
-    lines.push(
-      "this file is over the 10 MB issue attachment limit — please add it through a pull request instead: fork, upload into Wallpapers/<category>/, open the PR. see CONTRIBUTING.md.",
-    );
-  else
-    lines.push(
-      "attach the file to this issue — contributors will add it to the repo without touching the resolution or file size.",
-    );
-  return lines.join("\n");
-}
-
-async function copyIssue() {
-  const btn = $("copy-issue-btn");
-  try {
-    await navigator.clipboard.writeText(issueText());
-    btn.textContent = "copied!";
-  } catch {
-    btn.textContent = "copy failed";
-  }
-  setTimeout(() => (btn.textContent = "copy issue text"), 1600);
-}
-
-function openIssue() {
-  const name = uploadName || "wallpaper";
-  const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(`upload: ${name}`)}&body=${encodeURIComponent(issueText())}`;
-  window.open(url, "_blank", "noopener");
 }
 
 async function init() {
@@ -641,7 +472,6 @@ async function init() {
   renderSidebar();
   bind();
   apply();
-  route();
 }
 
 init();
